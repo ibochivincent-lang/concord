@@ -252,3 +252,29 @@ real password hashing at a low cost. The dashboard has no automated tests yet.
 Documented in [`docs/limits.md`](./limits.md): RPC history of about seven days, supply understated by
 pool/claimable/contract balances for classic assets, one process and one disk, no email ([`docs/adr/0003-no-email.md`](./adr/0003-no-email.md)). Changes
 that remove a limit should update that file.
+
+### Security state is held in process memory
+
+Two pieces of security state live in the memory of the one server process, in
+`services/api/src/security.ts`:
+
+- **`RateLimiter`**: fixed windows in a `Map`. `api.ts` builds one and hands it to the auth routes in
+  `auth-api.ts`, so the sign-in lockouts (10 failures per address and 50 per email in 15 minutes),
+  the per-address limits on sign-in, sign-up, invitations and resets, and the per-user limits on
+  lookup, watch, sync, rebuild, reconciliation, export and password changes all count in it.
+- **`Signer`**: signs the short-lived Google sign-in (OAuth state) cookie with a random 32-byte secret
+  generated when the process starts.
+
+What follows from that:
+
+- **A restart resets every counter and lifts every lockout.** On Render's free plan, which restarts
+  and spins down, that happens often. A restart also changes the signing secret, so a Google sign-in
+  in flight fails at the callback and the user starts again.
+- **Instances do not share anything.** With two instances each counts on its own, so the effective
+  limit is multiplied by the number of instances: protection is divided by it. A sign-in started on
+  one instance and finished on the other fails, because only the first can open the cookie.
+- **The supported setup is one instance** (one process and one disk, see above and
+  [`docs/limits.md`](./limits.md)).
+
+Backing the limiter with the control database is [#695](https://github.com/useconcord/concord/issues/695);
+a configurable signing secret is [#690](https://github.com/useconcord/concord/issues/690).

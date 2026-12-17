@@ -27,4 +27,14 @@ Which of these are next to fall, and what never will, is in
 - **Scale.** One process, one SQLite file per workspace, holdings replayed from events in
   memory. It has run an asset with a thousand holders and seven thousand events comfortably; it
   has not been load-tested beyond that.
+- **Rate limits and lockouts.** The sign-in lockouts, the per-address limits on sign-in, sign-up,
+  invitations and resets, and the per-user limits on lookup, watch, sync, rebuild, reconciliation,
+  export and password changes are all counted in the memory of the one server process. A restart
+  forgets every counter and lifts every lockout; Render's free plan restarts and spins down after
+  idle time, so there that happens regularly. Each instance counts on its own, so a second instance
+  doubles what an attacker can try before being stopped. The secret that signs the Google sign-in
+  cookie is also made per process: a sign-in started on one instance cannot finish on another, and a
+  restart ends sign-ins in flight. Run exactly one instance. Keeping the limits across restarts and
+  sharing them between instances is [#695](https://github.com/useconcord/concord/issues/695); a
+  stable signing secret is [#690](https://github.com/useconcord/concord/issues/690).
 - **Splits.** Fractions of the smallest unit are dropped; cash in lieu is not modelled.
