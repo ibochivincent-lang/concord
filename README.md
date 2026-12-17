@@ -105,9 +105,12 @@ Concord is a single process with a background indexer and SQLite files, so it ne
 always-on instance with a local disk. It does not fit serverless hosts.
 [`render.yaml`](./render.yaml) deploys it to Render's **free** plan for a preview only: that plan
 has no persistent disk, so every account, upload and sign-off is erased when the service restarts or
-spins down after fifteen idle minutes (set `CONCORD_EPHEMERAL=1` to make the dashboard say so). For
-anything people should come back to, use an instance with a disk at `/data` and leave that variable unset;
-the [paid Render disk and migration guide](./docs/deploy/render.md) covers that move.
+spins down after fifteen idle minutes (set `CONCORD_EPHEMERAL=1` to make the dashboard say so), and
+restarts also reset all in-memory rate-limit and lockout counters. For anything people should come
+back to, use a single instance with a disk at `/data` and leave that variable unset; the
+[paid Render disk and migration guide](./docs/deploy/render.md) covers that move. Running more than
+one instance halves in-memory rate-limit protection and breaks OAuth callbacks because the OAuth
+state signing secret is per process (tracked in [#695](https://github.com/useconcord/concord/issues/695)).
 
 TLS: [nginx and Certbot](./docs/deploy/nginx.md), [Caddy](./docs/deploy/caddy.md). Hosts:
 [Docker Compose](./docs/deploy/docker-compose.md) (copy `.env.example` to `.env` at the repository
@@ -124,7 +127,7 @@ Stellar concepts for finance and compliance readers: [`docs/glossary-stellar.md`
 Architecture decisions: [`docs/adr/`](./docs/adr/README.md).
 
 - [`docs/overview.md`](./docs/overview.md): what it does, what it flags, why now, who buys it.
-- [`docs/limits.md`](./docs/limits.md): the deliberate limits (fractions of the smallest unit in splits drop unless cash in lieu is configured); [`docs/ROADMAP.md`](./docs/ROADMAP.md)
+- [`docs/limits.md`](./docs/limits.md): the deliberate limits (fractions of the smallest unit in splits drop unless cash in lieu is configured; rate-limit and lockout counters live in memory and reset on restart, and each process has its own OAuth state secret — see [#695](https://github.com/useconcord/concord/issues/695)); [`docs/ROADMAP.md`](./docs/ROADMAP.md)
   says which are next to fall.
 - [`docs/baselines.md`](./docs/baselines.md): opening balances (baselines), Horizon paging, per-holder cutoffs, and blind spots.
 - [`docs/troubleshooting-indexing.md`](./docs/troubleshooting-indexing.md): troubleshooting guide for indexing and chain errors.

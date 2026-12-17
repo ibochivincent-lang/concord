@@ -252,3 +252,17 @@ real password hashing at a low cost. The dashboard has no automated tests yet.
 Documented in [`docs/limits.md`](./limits.md): RPC history of about seven days, supply understated by
 pool/claimable/contract balances for classic assets, one process and one disk, no email ([`docs/adr/0003-no-email.md`](./adr/0003-no-email.md)). Changes
 that remove a limit should update that file.
+
+### In-memory rate limits and process-local state
+
+`RateLimiter` (`services/api/src/security.ts`) keeps all rate-limit and sign-in lockout windows in
+process memory, and `Signer` generates a fresh HMAC secret per process for the `__Host-concord_oauth`
+cookie:
+
+- **Restarts clear counters:** Every process restart — including free-plan sleep/restart cycles on
+  platforms like Render — resets all rate-limit counters and active sign-in lockouts.
+- **No horizontal scaling:** Running two instances behind a load balancer splits traffic across
+  separate in-memory counters (halving per-IP/per-email rate-limit protection) and causes Google OAuth
+  callbacks to fail if they hit a different instance than `/api/auth/google/start`.
+- **Planned persistence:** Backing the rate limiter with `control.db` for restarts and multi-instance
+  deployments is tracked in [#695](https://github.com/useconcord/concord/issues/695).
