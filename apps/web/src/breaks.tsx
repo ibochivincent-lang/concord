@@ -75,6 +75,32 @@ function SignOff({ assetId, item, onDone }: { assetId: string; item: Break; onDo
           </span>
         )}
       </div>
+      {item.history && item.history.length > 0 && (
+        <div className="border-t border-line pt-3" aria-label="Sign-off history">
+          <h4 className="mb-2 text-xs font-medium text-muted">Sign-off history</h4>
+          <ol className="flex flex-col gap-2">
+            {[...item.history]
+              .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+              .map((entry, idx) => {
+                const isStale =
+                  entry.stale === true ||
+                  (entry.fingerprint !== undefined && entry.fingerprint !== item.fingerprint) ||
+                  (item.noteStale && idx === 0 && entry.stale !== false);
+                return (
+                  <li key={`${entry.at}-${entry.author}-${idx}`} className="flex flex-col gap-1 rounded border border-line bg-surface p-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusBadge status={entry.status} />
+                      <span className="font-medium">{entry.author}</span>
+                      <span className="text-muted">{when(entry.at)}</span>
+                      {isStale && <span className="text-warn">Written against older figures</span>}
+                    </div>
+                    {entry.note && <p className="text-[13px]">{entry.note}</p>}
+                  </li>
+                );
+              })}
+          </ol>
+        </div>
+      )}
     </div>
   );
 }
