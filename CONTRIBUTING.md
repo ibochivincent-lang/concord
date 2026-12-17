@@ -109,6 +109,102 @@ In outline: add the name to the union in `packages/core/src/reconcile.ts`, produ
 view (`apps/web/src/breaks.tsx`). Movement and distribution breaks follow the same pattern in
 `movements.ts` and `distributions.ts`.
 
+## Adding an API route without leaking across workspaces
+
+Every workspace is its own SQLite file, and a route in `services/api/src/api.ts` reaches it through
+`c.var.ws`, which the session decides. A route that reads the wrong thing, or skips that handle, can
+show one workspace's data to another. The net under this is the `workspace isolation` suite in
+[`services/api/test/tenancy.test.ts`](./services/api/test/tenancy.test.ts); the design is in
+[`docs/tenancy.md`](./docs/tenancy.md). The suite fails until every route has a probe, so adding a
+route is a checklist:
+
+1. **Register the route on `priv`** in `api.ts`, so the session check and the workspace handle apply.
+   Do not read another workspace's store by hand.
+2. **Add a probe** to `probes()` in `tenancy.test.ts`. The key is the route exactly as the app lists
+   it (`"GET /api/assets/:id/registers/latest"`), the value is one request that reaches the data:
+   workspace A's real ids (`s.assetId`, `s.runId`, `s.registerId`, `s.actionId`) and, for a write, a
+   body that would pass validation. A probe that is turned away with a 400 before it touches data
+   proves nothing.
+3. **Keep it out of `PUBLIC`.** That set is only for routes that must answer without a session (health,
+   sign-in, invitations and the like). A route listed there is skipped by both checks below, so putting
+   a workspace route in it silences the suite instead of satisfying it.
+4. **Make sure a marker covers what the route returns.** `MARKERS` is a list of strings that exist only
+   in workspace A. If the route returns data that no marker lives in, seed one through the real route
+   in `seed()` and add it to `MARKERS`.
+5. **Run the suite and read the failure.**
+
+   ```sh
+   pnpm --filter @concord/api exec vitest run --project unit test/tenancy.test.ts -t "workspace isolation"
+   ```
+
+### What the check proves, and what it does not
+
+For every route that is not in `PUBLIC`, the suite sends the probe as workspace B, a signed-in user of
+a different, empty workspace, using A's ids. It then checks that:
+
+- the response text contains none of the `MARKERS` and not A's holder account;
+- the answer is a 404 when the path names A's asset id, or a run or action id (`/reconciliations/<n>`,
+  `/actions/<n>`);
+- workspace A is unchanged afterwards (a few re-reads at the end);
+- the same probes sent with no session all answer 401.
+
+That proves the routes it probes do not hand A's marked data to B on that one request. It does not prove:
+
+- **Anything about data without a marker.** The match is a substring search of the response text. A
+  count, an id, a timestamp, a total, or a value the route reformats, truncates or hashes does not
+  contain the marker, so a leak of it passes.
+- **Anything about the requests it does not send.** There is one request per route. Other query
+  parameters, bodies and branches are not run.
+- **Anything about other callers.** Members of the same workspace see its data by design, and anyone
+  with the server's disk reads every file (see `docs/tenancy.md`).
+- **The 404 rule for new kinds of id.** It only fires for the paths above. A route that addresses A's
+  data by some other id needs the condition in the test extended, or it can answer 200 with no marker
+  in the body and still pass.
+- **Side effects of a write.** Only the final re-reads guard A. If your route changes data, add an
+  assertion that A's data is unchanged after B's probe.
+
+### A worked example
+
+Say you add a route that returns the most recent imported register of an asset:
+
+```ts
+// services/api/src/api.ts, next to GET /assets/:id/registers
+priv.get("/assets/:id/registers/latest", (c) => c.json(c.var.ws.registers(id(c))[0] ?? null));
+```
+
+Run the suite. It fails on the first test, because the route has no probe:
+
+```
+AssertionError: expected [ Array(1) ] to deeply equal []
++ "GET /api/assets/:id/registers/latest",
+```
+
+Add the probe in `probes()`:
+
+```ts
+"GET /api/assets/:id/registers/latest": p("GET", `/api/assets/${id}/registers/latest`),
+```
+
+The suite now passes, but is it checking anything? The route returns the register file's `source`
+(its file name), and the seeded register has no distinctive one, so a leaked `source` would not contain
+a marker. Seed one through the real route and add it to `MARKERS`:
+
+```ts
+const MARKERS = [/* ... */, "Alpha Capital", "alpha-register.csv"];
+
+// in seed(), the existing register import gets a source
+{ body: { csv: `holder_id,...`, asOf: at(40), source: "alpha-register.csv" } }
+```
+
+Now a mistake is caught. If the handler ignored the caller's workspace and returned A's file, the suite
+would fail with:
+
+```
+GET /api/assets/:id/registers/latest leaked alpha-register.csv
+```
+
+Keep the probe and the marker in the same pull request as the route.
+
 ## Writing a migration
 
 1. **Append, never edit:** Add new entries only at the end of `ORG_MIGRATIONS` or `CONTROL_MIGRATIONS` in [`services/api/src/schema.ts`](./services/api/src/schema.ts); never edit or reorder shipped migrations (verified by the fixture guard in [`services/api/test/migrations.test.ts`](./services/api/test/migrations.test.ts#L60-L71)).
